@@ -35,6 +35,11 @@ final class VolumeModel: ObservableObject {
     private let hud = VolumeHUD()
     private var permissionTimer: Timer?
     private var diagnosticsTimer: Timer?
+    private var watchdogTimer: Timer?
+    private var lastTicks: UInt64 = 0
+    private var stalledChecks = 0
+    private var retryDelay: TimeInterval = 2
+    private var nextRetry = Date.distantPast
 
     init() {
         let defaults = UserDefaults.standard
@@ -49,6 +54,9 @@ final class VolumeModel: ObservableObject {
         }
         applyLevel()
         reconcile()
+        watchdogTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkEngine() }
+        }
 
         var addr = address(kAudioHardwarePropertyDevices)
         AudioObjectAddPropertyListenerBlock(systemObject, &addr, .main) { [weak self] _, _ in
@@ -151,17 +159,55 @@ final class VolumeModel: ObservableObject {
         do {
             try engine.start(deviceUID: uid)
             status = "Controlling \(selectedName)"
+            retryDelay = 2
         } catch {
-            status = error.localizedDescription
+            // The watchdog tries again, waiting longer each time (2 s up to 30 s).
+            status = "\(error.localizedDescription). Trying again…"
+            nextRetry = Date().addingTimeInterval(retryDelay)
+            retryDelay = min(30, retryDelay * 2)
         }
     }
 
+    /// Every 2 seconds: because SoloVolume mutes the other apps and replays their sound, the
+    /// Mac is silent whenever the engine is down. Core Audio can stop it without telling us
+    /// (for example when a microphone starts and its own restart of our IO fails), and a
+    /// start can fail outright. Either way, bring it back.
+    private func checkEngine() {
+        guard let uid = selectedUID, devices.contains(where: { $0.id == uid }) else {
+            stalledChecks = 0
+            return
+        }
+        if engine.runningDeviceUID == uid {
+            let now = engine.ticks.pointee
+            if now != lastTicks {
+                lastTicks = now
+                stalledChecks = 0
+                return
+            }
+            // Two checks in a row, so a slow wake from sleep doesn't cause a restart.
+            stalledChecks += 1
+            guard stalledChecks >= 2 else { return }
+            NSLog("SoloVolume: audio stopped flowing; restarting the engine")
+            engine.stop()
+            nextRetry = .distantPast
+        }
+        stalledChecks = 0
+        guard Date() >= nextRetry else { return }
+        reconcile()
+    }
+
     private func startDiagnostics() {
+        if ProcessInfo.processInfo.environment["SOLOVOLUME_TEST_STALL"] != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                FileHandle.standardError.write("TEST: stalling the engine\n".data(using: .utf8)!)
+                self?.engine.simulateStall()
+            }
+        }
         diagnosticsTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let peaks = (0..<self.engine.inputPeakCount.pointee).map { String(format: "%.4f", self.engine.inputPeaks[$0]) }
-                let line = "input peaks: \(peaks) level: \(self.engine.level) | keys: trusted=\(AXIsProcessTrusted()) "
+                let line = "ticks=\(self.engine.ticks.pointee) status=\(self.status) input peaks: \(peaks) level: \(self.engine.level) | keys: trusted=\(AXIsProcessTrusted()) "
                     + "tap=\(self.keys.isRunning) engineUID=\(self.engine.runningDeviceUID ?? "nil") "
                     + "defaultUID=\(defaultOutputDeviceUID() ?? "nil")\n"
                 FileHandle.standardError.write(line.data(using: .utf8)!)

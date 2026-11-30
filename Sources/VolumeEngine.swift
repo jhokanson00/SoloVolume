@@ -13,6 +13,9 @@ final class VolumeEngine: @unchecked Sendable {
     /// Peak level per input buffer of the last IO cycle, for diagnostics only.
     let inputPeaks = UnsafeMutablePointer<Float>.allocate(capacity: 8)
     let inputPeakCount = UnsafeMutablePointer<Int>.allocate(capacity: 1)
+    /// Counts IO cycles. While the engine runs it rises about 100 times a second, with or
+    /// without sound playing, so a value that stops rising means audio has stopped flowing.
+    let ticks = UnsafeMutablePointer<UInt64>.allocate(capacity: 1)
 
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
@@ -22,11 +25,12 @@ final class VolumeEngine: @unchecked Sendable {
     init() {
         gain[0] = 1; gain[1] = 1
         inputPeakCount.pointee = 0
+        ticks.pointee = 0
     }
 
     deinit {
         stop()
-        gain.deallocate(); inputPeaks.deallocate(); inputPeakCount.deallocate()
+        gain.deallocate(); inputPeaks.deallocate(); inputPeakCount.deallocate(); ticks.deallocate()
     }
 
     /// Volume level, 0...1. The IO callback applies a cubic taper to it.
@@ -109,8 +113,10 @@ final class VolumeEngine: @unchecked Sendable {
         let gain = self.gain
         let peaks = inputPeaks
         let peakCount = inputPeakCount
+        let ticks = self.ticks
 
         try check(AudioDeviceCreateIOProcIDWithBlock(&ioProcID, aggregateID, nil) { _, inInput, _, outOutput, _ in
+            ticks.pointee &+= 1
             let inputs = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inInput))
             let outputs = UnsafeMutableAudioBufferListPointer(outOutput)
 
@@ -152,6 +158,12 @@ final class VolumeEngine: @unchecked Sendable {
 
         disableDeviceInputs()
         try check(AudioDeviceStart(aggregateID, ioProcID), "Couldn't start audio")
+    }
+
+    /// Diagnostics only: stop IO behind the engine's back, the way a failed restart inside
+    /// Core Audio does, so the watchdog can be tested.
+    func simulateStall() {
+        if let ioProcID { AudioDeviceStop(aggregateID, ioProcID) }
     }
 
     /// Turn off every input stream except the tap (the last one), so the interface's
