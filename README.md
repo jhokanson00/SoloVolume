@@ -18,6 +18,7 @@ doesn't expose one. SoloVolume adds one in software, without installing any audi
 - Recovers when the device is unplugged and plugged back in
 - Launch at login
 - Checks for updates once a day and installs them when you agree (signed with SoloVolume's own key)
+- Restarts its own audio engine if the sound ever stalls, so the Mac doesn't stay silent
 
 Requires macOS 14.2 or later. Runs natively on Apple silicon and Intel.
 

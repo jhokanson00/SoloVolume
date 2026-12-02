@@ -10,6 +10,25 @@ cd "${0:A:h}"
 DRY_RUN=0
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
 
+# The Developer ID certificate lives in a keychain of its own, locked except while a release
+# or scripts/install-local.sh runs. Unlock it (asking for its password) and put it on the
+# search list; lock_keychain undoes both when the script ends, however it ends.
+RELEASE_KEYCHAIN="$HOME/Library/Keychains/pane-release.keychain-db"
+SEARCH_LIST=()
+lock_keychain() {
+    (( ${#SEARCH_LIST[@]} )) || return 0
+    security list-keychains -d user -s "${SEARCH_LIST[@]}"
+    security lock-keychain "$RELEASE_KEYCHAIN" 2>/dev/null || true
+}
+trap lock_keychain EXIT
+if [[ -f "$RELEASE_KEYCHAIN" ]]; then
+    while read -r KEYCHAIN; do SEARCH_LIST+=("$KEYCHAIN"); done \
+        < <(security list-keychains -d user | sed 's/^ *"//; s/"$//')
+    echo "==> Unlocking the release keychain (locked again when this finishes)"
+    security unlock-keychain "$RELEASE_KEYCHAIN"
+    security list-keychains -d user -s "${SEARCH_LIST[@]}" "$RELEASE_KEYCHAIN"
+fi
+
 VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Info.plist)
 MIN_OS=$(/usr/libexec/PlistBuddy -c "Print LSMinimumSystemVersion" Info.plist)
 TAG=v$VERSION
@@ -39,7 +58,7 @@ fi
 # Check the app exactly as users will get it: from inside the .dmg.
 MOUNT=$(mktemp -d)
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MOUNT" "$DMG"
-trap 'hdiutil detach -quiet "$MOUNT" 2>/dev/null || true; rmdir "$MOUNT" 2>/dev/null || true' EXIT
+trap 'hdiutil detach -quiet "$MOUNT" 2>/dev/null || true; rmdir "$MOUNT" 2>/dev/null || true; lock_keychain' EXIT
 scripts/check-app.sh "$MOUNT/SoloVolume.app" "$VERSION"
 
 # Sparkle: the update is the .dmg itself, signed with the EdDSA key in the keychain (made
