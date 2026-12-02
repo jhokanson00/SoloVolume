@@ -39,7 +39,7 @@ rm -rf "$SPARKLE/Versions/B/XPCServices" "$SPARKLE/XPCServices"
 
 # Sign with a Developer ID if one is in the keychain (override with SIGN_ID=...), else
 # ad-hoc. Hardened runtime always, so local builds behave like the notarized release.
-SIGN_ID=${SIGN_ID:-$(security find-identity -v -p codesigning | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"')}
+SIGN_ID=${SIGN_ID:-$(security find-identity -v -p codesigning | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"' || true)}
 SIGN=(codesign --force --options runtime)
 ENTITLEMENTS=()
 if [[ -n "$SIGN_ID" ]]; then

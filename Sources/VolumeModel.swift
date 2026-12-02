@@ -39,6 +39,8 @@ final class VolumeModel: ObservableObject {
     private var lastTicks: UInt64 = 0
     private var stalledChecks = 0
     private var retryDelay: TimeInterval = 2
+    /// Diagnostics only: how many of the next starts to refuse (SOLOVOLUME_TEST_FAIL_STARTS).
+    private var testFailStarts = 0
     private var nextRetry = Date.distantPast
 
     init() {
@@ -157,6 +159,10 @@ final class VolumeModel: ObservableObject {
         }
         guard engine.runningDeviceUID != uid else { return }
         do {
+            if testFailStarts > 0 {
+                testFailStarts -= 1
+                throw NSError(domain: "SoloVolume", code: 1, userInfo: [NSLocalizedDescriptionKey: "Test: start refused"])
+            }
             try engine.start(deviceUID: uid)
             status = "Controlling \(selectedName)"
             retryDelay = 2
@@ -200,6 +206,8 @@ final class VolumeModel: ObservableObject {
         if ProcessInfo.processInfo.environment["SOLOVOLUME_TEST_STALL"] != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
                 FileHandle.standardError.write("TEST: stalling the engine\n".data(using: .utf8)!)
+                // Optionally refuse the next few starts too, to exercise the retry with back-off.
+                self?.testFailStarts = Int(ProcessInfo.processInfo.environment["SOLOVOLUME_TEST_FAIL_STARTS"] ?? "") ?? 0
                 self?.engine.simulateStall()
             }
         }
