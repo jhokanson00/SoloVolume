@@ -18,9 +18,11 @@ final class VolumeEngine: @unchecked Sendable {
     let ticks = UnsafeMutablePointer<UInt64>.allocate(capacity: 1)
 
     private var tapID = AudioObjectID(kAudioObjectUnknown)
+    private var controllerTapID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var ioProcID: AudioDeviceIOProcID?
     private(set) var runningDeviceUID: String?
+    private(set) var runningControllerUID: String?
 
     init() {
         gain[0] = 1; gain[1] = 1
@@ -39,13 +41,17 @@ final class VolumeEngine: @unchecked Sendable {
         set { gain[0] = max(0, min(1, newValue)) }
     }
 
-    func start(deviceUID: String) throws {
+    /// With a `controllerUID`, the main mix (channels 1-2) sent to that DJ controller also plays
+    /// on the device. The controller's own outputs, headphones included, are left as they are.
+    func start(deviceUID: String, controllerUID: String? = nil) throws {
         stop()
         do {
-            try createTap(deviceUID: deviceUID)
+            tapID = try createTap(deviceUID: deviceUID, mute: .muted)
+            if let controllerUID { controllerTapID = try createTap(deviceUID: controllerUID, mute: .unmuted) }
             try createAggregate(deviceUID: deviceUID)
             try startIO()
             runningDeviceUID = deviceUID
+            runningControllerUID = controllerUID
         } catch {
             stop()
             throw error
@@ -66,12 +72,17 @@ final class VolumeEngine: @unchecked Sendable {
             AudioHardwareDestroyProcessTap(tapID)
             tapID = AudioObjectID(kAudioObjectUnknown)
         }
+        if controllerTapID != kAudioObjectUnknown {
+            AudioHardwareDestroyProcessTap(controllerTapID)
+            controllerTapID = AudioObjectID(kAudioObjectUnknown)
+        }
         runningDeviceUID = nil
+        runningControllerUID = nil
     }
 
     // MARK: - Setup
 
-    private func createTap(deviceUID: String) throws {
+    private func createTap(deviceUID: String, mute: CATapMuteBehavior) throws -> AudioObjectID {
         // Our own output must be excluded from the tap, or it would feed back into itself.
         let me = processObject(for: getpid())
         guard me != kAudioObjectUnknown else {
@@ -85,13 +96,18 @@ final class VolumeEngine: @unchecked Sendable {
         description.name = "SoloVolume tap"
         description.uuid = UUID()
         description.isPrivate = true
-        description.muteBehavior = .muted
-        try check(AudioHardwareCreateProcessTap(description, &tapID), "Couldn't create the audio tap")
+        description.muteBehavior = mute
+        var id = AudioObjectID(kAudioObjectUnknown)
+        try check(AudioHardwareCreateProcessTap(description, &id), "Couldn't create the audio tap")
+        return id
     }
 
     private func createAggregate(deviceUID: String) throws {
-        guard let tapUID = readString(tapID, kAudioTapPropertyUID) else {
-            throw AudioError("Couldn't read the tap's UID")
+        let taps: [[String: Any]] = try tapIDs.map { id in
+            guard let uid = readString(id, kAudioTapPropertyUID) else {
+                throw AudioError("Couldn't read the tap's UID")
+            }
+            return [kAudioSubTapUIDKey: uid, kAudioSubTapDriftCompensationKey: true]
         }
         let description: [String: Any] = [
             kAudioAggregateDeviceNameKey: "SoloVolume",
@@ -101,16 +117,19 @@ final class VolumeEngine: @unchecked Sendable {
             kAudioAggregateDeviceIsStackedKey: false,
             kAudioAggregateDeviceTapAutoStartKey: true,
             kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: deviceUID]],
-            kAudioAggregateDeviceTapListKey: [[
-                kAudioSubTapUIDKey: tapUID,
-                kAudioSubTapDriftCompensationKey: true,
-            ]],
+            kAudioAggregateDeviceTapListKey: taps,
         ]
         try check(AudioHardwareCreateAggregateDevice(description as CFDictionary, &aggregateID),
                   "Couldn't create the aggregate device")
     }
 
+    /// In the order their streams appear, after the device's own inputs.
+    private var tapIDs: [AudioObjectID] {
+        [tapID, controllerTapID].filter { $0 != kAudioObjectUnknown }
+    }
+
     private func startIO() throws {
+        let tapCount = tapIDs.count
         let gain = self.gain
         let peaks = inputPeaks
         let peakCount = inputPeakCount
@@ -134,24 +153,31 @@ final class VolumeEngine: @unchecked Sendable {
                 peaks[i] = peak
             }
 
-            // The tap is the last input stream in the aggregate (after the device's own inputs).
-            guard let tapBuffer = inputs.last, let src = tapBuffer.mData?.assumingMemoryBound(to: Float.self),
-                  let out = outputs.first, let dst = out.mData?.assumingMemoryBound(to: Float.self) else { return }
-
-            let inChannels = max(1, Int(tapBuffer.mNumberChannels))
+            guard inputs.count >= tapCount, let out = outputs.first,
+                  let dst = out.mData?.assumingMemoryBound(to: Float.self) else { return }
             let outChannels = max(1, Int(out.mNumberChannels))
-            let frames = min(Int(tapBuffer.mDataByteSize) / (4 * inChannels), Int(out.mDataByteSize) / (4 * outChannels))
-            guard frames > 0 else { return }
+            let outFrames = Int(out.mDataByteSize) / (4 * outChannels)
+            guard outFrames > 0 else { return }
 
             // Ramp across the buffer so slider moves don't click.
             let start = gain[1], end = gain[0]
-            let step = (end - start) / Float(frames)
-            var g = start
-            for f in 0..<frames {
-                g += step
-                let g2 = g * g * g   // perceptual (roughly logarithmic) taper
-                for c in 0..<outChannels {
-                    dst[f * outChannels + c] = src[f * inChannels + min(c, inChannels - 1)] * g2
+            let step = (end - start) / Float(outFrames)
+
+            // The taps are the last input streams in the aggregate (after the device's own inputs).
+            for t in 0..<tapCount {
+                let tap = inputs[inputs.count - tapCount + t]
+                guard let src = tap.mData?.assumingMemoryBound(to: Float.self) else { continue }
+                let inChannels = max(1, Int(tap.mNumberChannels))
+                // Of a controller, only the main mix: channels 3-4 are its headphones.
+                let used = t == 0 ? inChannels : min(2, inChannels)
+                let frames = min(outFrames, Int(tap.mDataByteSize) / (4 * inChannels))
+                var g = start
+                for f in 0..<frames {
+                    g += step
+                    let g2 = g * g * g   // perceptual (roughly logarithmic) taper
+                    for c in 0..<outChannels {
+                        dst[f * outChannels + c] += src[f * inChannels + min(c, used - 1)] * g2
+                    }
                 }
             }
             gain[1] = end
@@ -167,7 +193,7 @@ final class VolumeEngine: @unchecked Sendable {
         if let ioProcID { AudioDeviceStop(aggregateID, ioProcID) }
     }
 
-    /// Turn off every input stream except the tap (the last one), so the interface's
+    /// Turn off every input stream except the taps (the last ones), so the interface's
     /// microphone inputs are never opened and the mic indicator stays off.
     private func disableDeviceInputs() {
         guard let ioProcID else { return }
@@ -183,7 +209,7 @@ final class VolumeEngine: @unchecked Sendable {
         let count = Int(usage.pointee.mNumberStreams)
         let flagsOffset = MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mStreamIsOn)!
         let flags = (raw + flagsOffset).assumingMemoryBound(to: UInt32.self)
-        for i in 0..<max(0, count - 1) { flags[i] = 0 }
+        for i in 0..<max(0, count - tapIDs.count) { flags[i] = 0 }
         AudioObjectSetPropertyData(aggregateID, &addr, 0, nil, size, raw)
     }
 }

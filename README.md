@@ -13,8 +13,11 @@ doesn't expose one. SoloVolume adds one in software, without installing any audi
 - Menu bar volume slider and mute
 - Keyboard volume and mute keys control the device (Shift+Option for fine steps), with an
   on-screen level indicator
-- Can follow the MASTER LEVEL knob of an AlphaTheta DDJ-GRV6 over USB, for speakers that
-  aren't plugged into the controller (a switch in the menu while it's connected)
+- Can play the main mix of an AlphaTheta DDJ-GRV6 on the device and follow the controller's
+  MASTER LEVEL knob, for speakers that aren't plugged into the controller (a switch in the
+  menu while it's connected). In the DJ app, send both the main output (channels 1-2) and
+  the headphones (3-4) to the controller: an app that joins the controller and the device
+  into one output is muted on both
 - Keys pass through to macOS as normal when a different output (e.g. AirPods) is in use
 - Picks the Scarlett automatically; any other output can be chosen
 - Recovers when the device is unplugged and plugged back in
@@ -54,7 +57,7 @@ update itself. Nothing about you or your Mac is sent beyond what any web request
 
 **Audio.** The audio it captures goes straight back out to the device you chose, a few
 milliseconds later. It's never saved, recorded or sent anywhere, and only audio headed to
-that device is captured; other outputs are left alone. The interface's microphone inputs
+that device is captured (plus a DJ controller you switch on, below). The interface's microphone inputs
 are never opened.
 
 **Keys.** The volume-key listener asks macOS only for media-key events (volume, mute and
@@ -64,12 +67,13 @@ passes straight through.
 
 **DJ controller.** SoloVolume listens over MIDI to a connected DDJ-GRV6 only, and uses only
 its MASTER LEVEL knob. Everything else the controller sends is ignored, and nothing is sent
-to it.
+to it. With the switch on, sound going to the controller is captured too, and its main mix
+(channels 1-2) plays on your device; the headphone channels are dropped.
 
 **Permissions.** macOS asks for **System Audio Recording** (to capture and re-play the
 audio) and, for the volume keys, **Accessibility**. The only things SoloVolume stores are
 its own settings: volume, mute, device, and the
-volume-keys and master-knob switches.
+volume-keys and DJ-controller switches.
 
 ## Security
 

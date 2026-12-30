@@ -30,11 +30,15 @@ final class VolumeModel: ObservableObject {
     }
     @Published private(set) var volumeKeysNeedPermission = false
 
-    /// Off until chosen: with speakers on the controller itself, the knob already works.
-    @Published var masterKnobEnabled: Bool {
-        didSet { UserDefaults.standard.set(masterKnobEnabled, forKey: "masterKnob") }
+    /// Play a DJ controller's main mix on the chosen device and follow its master knob. Off
+    /// until chosen: it's for speakers that aren't plugged into the controller itself.
+    @Published var controllerEnabled: Bool {
+        didSet { UserDefaults.standard.set(controllerEnabled, forKey: "djController"); reconcile() }
     }
-    @Published private(set) var masterKnobConnected = false
+    /// The connected controller, unless it's the chosen device (then it needs no help).
+    var controllerUID: String? {
+        devices.first { $0.name.hasPrefix(MasterKnob.deviceName) && $0.id != selectedUID }?.id
+    }
 
     let engine = VolumeEngine()
     private let knob = MasterKnob()
@@ -56,7 +60,7 @@ final class VolumeModel: ObservableObject {
         muted = defaults.bool(forKey: "muted")
         selectedUID = defaults.string(forKey: "deviceUID")
         volumeKeysEnabled = defaults.object(forKey: "volumeKeys") as? Bool ?? true
-        masterKnobEnabled = defaults.bool(forKey: "masterKnob")
+        controllerEnabled = defaults.bool(forKey: "djController")
 
         refreshDevices()
         if selectedUID == nil {
@@ -91,9 +95,6 @@ final class VolumeModel: ObservableObject {
         updateVolumeKeys(prompt: !defaults.bool(forKey: "promptedAccessibility"))
         defaults.set(true, forKey: "promptedAccessibility")
 
-        knob.onConnectionChange = { [weak self] connected in
-            MainActor.assumeIsolated { self?.masterKnobConnected = connected }
-        }
         knob.onMove = { [weak self] old, new in
             MainActor.assumeIsolated { self?.handleKnob(from: old, to: new) }
         }
@@ -117,9 +118,7 @@ final class VolumeModel: ObservableObject {
     }
 
     private func handleKnob(from old: Double, to new: Double) {
-        // If the controller is itself the chosen device, its knob already sets the level.
-        guard masterKnobEnabled, engine.runningDeviceUID != nil,
-              !selectedName.contains(MasterKnob.deviceName) else { return }
+        guard engine.runningControllerUID != nil else { return }
         volume = MasterKnob.volume(volume, from: old, to: new)
         hud.show(level: volume, muted: muted, iconName: iconName)
     }
@@ -181,13 +180,14 @@ final class VolumeModel: ObservableObject {
             status = selectedUID == nil ? "Choose an output device" : "\(selectedName) is disconnected"
             return
         }
-        guard engine.runningDeviceUID != uid else { return }
+        let controller = controllerEnabled ? controllerUID : nil
+        guard engine.runningDeviceUID != uid || engine.runningControllerUID != controller else { return }
         do {
             if testFailStarts > 0 {
                 testFailStarts -= 1
                 throw NSError(domain: "SoloVolume", code: 1, userInfo: [NSLocalizedDescriptionKey: "Test: start refused"])
             }
-            try engine.start(deviceUID: uid)
+            try engine.start(deviceUID: uid, controllerUID: controller)
             status = "Controlling \(selectedName)"
             retryDelay = 2
         } catch {

@@ -7,9 +7,8 @@ import Foundation
 final class MasterKnob {
     static let deviceName = "DDJ-GRV6"
 
-    /// Both are called on the main thread.
+    /// Called on the main thread.
     var onMove: ((_ from: Double, _ to: Double) -> Void)?
-    var onConnectionChange: ((Bool) -> Void)?
 
     private var client = MIDIClientRef()
     private var port = MIDIPortRef()
@@ -66,12 +65,10 @@ final class MasterKnob {
             Self.name(of: $0).hasPrefix(Self.deviceName)
         })
         guard found != sources else { return }
-        let wasConnected = !sources.isEmpty
         for source in sources.subtracting(found) { MIDIPortDisconnectSource(port, source) }
         for source in found.subtracting(sources) { MIDIPortConnectSource(port, source, nil) }
         sources = found
         position = nil
-        if wasConnected != !found.isEmpty { onConnectionChange?(!found.isEmpty) }
     }
 
     private static func name(of source: MIDIEndpointRef) -> String {

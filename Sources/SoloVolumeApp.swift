@@ -69,8 +69,8 @@ struct MenuContent: View {
                 }
             }
 
-            if model.masterKnobConnected {
-                Toggle("Use \(MasterKnob.deviceName) master knob", isOn: $model.masterKnobEnabled)
+            if model.controllerUID != nil {
+                Toggle("Play \(MasterKnob.deviceName) mix here, with its master knob", isOn: $model.controllerEnabled)
             }
 
             Toggle("Launch at login", isOn: $model.launchAtLogin)
