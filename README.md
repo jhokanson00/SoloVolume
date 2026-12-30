@@ -13,6 +13,8 @@ doesn't expose one. SoloVolume adds one in software, without installing any audi
 - Menu bar volume slider and mute
 - Keyboard volume and mute keys control the device (Shift+Option for fine steps), with an
   on-screen level indicator
+- Can follow the MASTER LEVEL knob of an AlphaTheta DDJ-GRV6 over USB, for speakers that
+  aren't plugged into the controller (a switch in the menu while it's connected)
 - Keys pass through to macOS as normal when a different output (e.g. AirPods) is in use
 - Picks the Scarlett automatically; any other output can be chosen
 - Recovers when the device is unplugged and plugged back in
@@ -60,9 +62,14 @@ the like), never ordinary key presses, so SoloVolume can't see what you type. It
 volume and mute, and only while the chosen device is your sound output; everything else
 passes straight through.
 
+**DJ controller.** SoloVolume listens over MIDI to a connected DDJ-GRV6 only, and uses only
+its MASTER LEVEL knob. Everything else the controller sends is ignored, and nothing is sent
+to it.
+
 **Permissions.** macOS asks for **System Audio Recording** (to capture and re-play the
 audio) and, for the volume keys, **Accessibility**. The only things SoloVolume stores are
-its own settings: volume, mute, device and the volume-keys switch.
+its own settings: volume, mute, device, and the
+volume-keys and master-knob switches.
 
 ## Security
 
@@ -72,7 +79,9 @@ its own settings: volume, mute, device and the volume-keys switch.
   no entitlements at all. Other apps can't attach to it or slip code into it, so they
   can't borrow the permissions you've given it.
 - **Nothing else can drive it.** No URL scheme, AppleScript, Services or network ports; it
-  acts only on its menu and your volume keys. It runs no helper programs or scripts and
+  acts only on its menu, your volume keys and, if you turn it on, a DDJ-GRV6's master
+  knob (read by its MIDI name, so another app could imitate it, but only to change the
+  volume). It runs no helper programs or scripts and
   uses one outside library (below).
 - **Updates that can't be forged.** [Sparkle](https://sparkle-project.org) checks once a
   day over HTTPS. The update feed and every download are signed with SoloVolume's own

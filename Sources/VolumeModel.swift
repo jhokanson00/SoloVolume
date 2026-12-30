@@ -30,7 +30,14 @@ final class VolumeModel: ObservableObject {
     }
     @Published private(set) var volumeKeysNeedPermission = false
 
+    /// Off until chosen: with speakers on the controller itself, the knob already works.
+    @Published var masterKnobEnabled: Bool {
+        didSet { UserDefaults.standard.set(masterKnobEnabled, forKey: "masterKnob") }
+    }
+    @Published private(set) var masterKnobConnected = false
+
     let engine = VolumeEngine()
+    private let knob = MasterKnob()
     private let keys = VolumeKeyInterceptor()
     private let hud = VolumeHUD()
     private var permissionTimer: Timer?
@@ -49,6 +56,7 @@ final class VolumeModel: ObservableObject {
         muted = defaults.bool(forKey: "muted")
         selectedUID = defaults.string(forKey: "deviceUID")
         volumeKeysEnabled = defaults.object(forKey: "volumeKeys") as? Bool ?? true
+        masterKnobEnabled = defaults.bool(forKey: "masterKnob")
 
         refreshDevices()
         if selectedUID == nil {
@@ -83,6 +91,14 @@ final class VolumeModel: ObservableObject {
         updateVolumeKeys(prompt: !defaults.bool(forKey: "promptedAccessibility"))
         defaults.set(true, forKey: "promptedAccessibility")
 
+        knob.onConnectionChange = { [weak self] connected in
+            MainActor.assumeIsolated { self?.masterKnobConnected = connected }
+        }
+        knob.onMove = { [weak self] old, new in
+            MainActor.assumeIsolated { self?.handleKnob(from: old, to: new) }
+        }
+        knob.start()
+
         if ProcessInfo.processInfo.environment["SOLOVOLUME_DIAG"] != nil { startDiagnostics() }
     }
 
@@ -97,6 +113,14 @@ final class VolumeModel: ObservableObject {
         case .mute:
             muted.toggle()
         }
+        hud.show(level: volume, muted: muted, iconName: iconName)
+    }
+
+    private func handleKnob(from old: Double, to new: Double) {
+        // If the controller is itself the chosen device, its knob already sets the level.
+        guard masterKnobEnabled, engine.runningDeviceUID != nil,
+              !selectedName.contains(MasterKnob.deviceName) else { return }
+        volume = MasterKnob.volume(volume, from: old, to: new)
         hud.show(level: volume, muted: muted, iconName: iconName)
     }
 

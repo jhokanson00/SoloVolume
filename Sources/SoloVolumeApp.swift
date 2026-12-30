@@ -69,6 +69,10 @@ struct MenuContent: View {
                 }
             }
 
+            if model.masterKnobConnected {
+                Toggle("Use \(MasterKnob.deviceName) master knob", isOn: $model.masterKnobEnabled)
+            }
+
             Toggle("Launch at login", isOn: $model.launchAtLogin)
 
             HStack {
