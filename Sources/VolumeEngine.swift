@@ -77,14 +77,15 @@ final class VolumeEngine: @unchecked Sendable {
         guard me != kAudioObjectUnknown else {
             throw AudioError("Couldn't find this app's Core Audio process object")
         }
-        let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [me])
+        // Only take audio that's headed to this device; other outputs are left alone. It has to
+        // be this initializer: a global tap with deviceUID set afterwards still takes (and
+        // mutes) sound going to every other device, such as a DJ controller's headphones
+        // (measured on macOS 27.2.1).
+        let description = CATapDescription(excludingProcesses: [me], deviceUID: deviceUID, stream: 0)
         description.name = "SoloVolume tap"
         description.uuid = UUID()
         description.isPrivate = true
         description.muteBehavior = .muted
-        // Only take audio that's headed to this device; other outputs are left alone.
-        description.deviceUID = deviceUID
-        description.stream = 0
         try check(AudioHardwareCreateProcessTap(description, &tapID), "Couldn't create the audio tap")
     }
 
