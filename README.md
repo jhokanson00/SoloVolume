@@ -107,8 +107,8 @@ sandboxed apps. The protections above are what keep that safe.
 To check a download:
 
 ```bash
-spctl --assess --type open --context context:primary-signature -v SoloVolume-1.1.0.dmg
-shasum -a 256 SoloVolume-1.1.0.dmg   # compare with the release notes
+spctl --assess --type open --context context:primary-signature -v SoloVolume-1.2.0.dmg
+shasum -a 256 SoloVolume-1.2.0.dmg   # compare with the release notes
 ```
 
 To report a security problem, see [SECURITY.md](SECURITY.md).
